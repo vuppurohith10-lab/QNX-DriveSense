@@ -1,0 +1,14 @@
+cc -std=gnu11 -Wall -Wextra -Werror -Iinclude tests/preview.c src/ml_preview.c src/sign_parser.c -o build/host-tests/preview
+build/host-tests/preview
+file preview tests passed
+cc -std=gnu11 -Wall -Wextra -Werror -Iinclude tests/policy.c src/safety.c src/sign_parser.c -o build/host-tests/policy
+build/host-tests/policy
+Motor policy and sign parser checks passed
+cc -std=gnu11 -Wall -Wextra -Werror -Iinclude tests/io.c src/ml_preview.c src/ai_detection.c src/traffic_sign.c src/timeutil.c src/sign_parser.c src/safety.c src/shared.c src/control.c -pthread -o build/host-tests/io
+build/host-tests/io
+AI EVENT: NO_ENTRY | CONF: 0.99
+AI EVENT: SPEED_LIMIT | CONF: 0.90
+CRC, framing, renewal identity, record order, release countdown and disconnect: PASS
+cc -std=gnu11 -Wall -Wextra -Werror -Itests/host -Iinclude -Isrc tests/echo.c src/safety.c -pthread -o build/host-tests/echo
+build/host-tests/echo
+Ultrasonic: NO_RISE
