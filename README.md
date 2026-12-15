@@ -48,7 +48,7 @@ flowchart TB
             PWM["Motor PWM"]
             DRIVER["L298N Motor Driver"]
             MOTOR["DC Motors"]
-            DISP["ST7735 TFT + LEDs"]
+            DISP["ST7735 TFT "]
             BT["HC-05 Bluetooth"]
 
             PWM --> DRIVER --> MOTOR
