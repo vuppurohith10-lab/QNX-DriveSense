@@ -23,15 +23,60 @@ The prototype has no wheel-speed sensor, so speeds are duty cycles, not km/h.
 
 ## Architecture
 
-```text
- Camera -> YOLO26s (Python, on QNX) -> latest.txt --+
-                                                    |
- HC-SR04 -> sensor thread --MsgSend--> control thread -> motor PWM -> L298N
-                                                    |
-                       +----------------------------+
-                       |                            |
-                 ST7735 TFT, LEDs          HC-05 -> ESP32 + TFT (non-SDV)
+## Architecture
+
+
+flowchart TD
+    subgraph PER["Perception Layer"]
+        direction TB
+        CAM["Camera"] --> AI["YOLO26s · Python"]
+        AI --> FILE["latest.txt"]
+        US["HC-SR04"] --> SENSOR["Ultrasonic Thread"]
+        IMU["MPU6050"] --> MON["IMU Thread"]
+    end
+
+    subgraph SDV["QNX 8.0 · Raspberry Pi 4B"]
+        direction TB
+        CTRL["Real-Time Controller<br/>Safety Rules · 10 ms Tick"]
+        PWM["Motor PWM"]
+        DRIVER["L298N Motor Driver"]
+        DISP["ST7735 TFT · LEDs"]
+        BT["HC-05 Bluetooth"]
+
+        CTRL --> PWM --> DRIVER
+        CTRL --> DISP
+        CTRL --> BT
+    end
+
+    FILE --> CTRL
+    SENSOR -->|MsgSend / MsgReply| CTRL
+    MON --> DISP
+    DRIVER --> MOTOR["DC Motors"]
+
+    subgraph NON["Non-SDV Vehicle"]
+        ESP["ESP32 Receiver"]
+        TFT["TFT Display<br/>Sign and Link Status"]
+        ESP --> TFT
+    end
+
+    BT -->|V2V · CRC-16 · 9600 baud| ESP
+
+    classDef perception fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef control fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+    classDef receiver fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef actuator fill:#f1f5f9,stroke:#64748b,color:#334155
+
+    class CAM,AI,FILE,US,SENSOR,IMU,MON perception
+    class CTRL,PWM,DRIVER,DISP,BT control
+    class ESP,TFT receiver
+    class MOTOR actuator
 ```
+
+The architecture separates perception, real-time safety
+control, actuation and wireless V2V communication.
+QNX 8.0 manages deterministic control using synchronous
+IPC, priority-based scheduling and timer-driven execution.
+
 
 ## How it uses QNX 8.0
 
