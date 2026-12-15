@@ -4,7 +4,7 @@
 
 QNX DriveSense is a prototype software-defined vehicle (SDV) on QNX 8.0 and Raspberry Pi 4B. It reads traffic signs with a camera, stops for obstacles, and broadcasts its status over Bluetooth so a conventional (non-SDV) vehicle can show the sign it cannot detect itself.
 
-Category: Automotive & Mobility
+**Category:** Automotive & Mobility
 
 ## What it does
 
@@ -23,60 +23,71 @@ The prototype has no wheel-speed sensor, so speeds are duty cycles, not km/h.
 
 ## Architecture
 
-## Architecture
-
-
-flowchart TD
-    subgraph PER["Perception Layer"]
+```mermaid
+flowchart TB
+    subgraph SDV["Software-Defined Vehicle — Raspberry Pi 4B / QNX 8.0"]
         direction TB
-        CAM["Camera"] --> AI["YOLO26s · Python"]
-        AI --> FILE["latest.txt"]
-        US["HC-SR04"] --> SENSOR["Ultrasonic Thread"]
-        IMU["MPU6050"] --> MON["IMU Thread"]
-    end
 
-    subgraph SDV["QNX 8.0 · Raspberry Pi 4B"]
-        direction TB
-        CTRL["Real-Time Controller<br/>Safety Rules · 10 ms Tick"]
-        PWM["Motor PWM"]
-        DRIVER["L298N Motor Driver"]
-        DISP["ST7735 TFT · LEDs"]
-        BT["HC-05 Bluetooth"]
+        subgraph PER["01 · Perception"]
+            direction TB
+            CAM["Camera"] --> AI["YOLO26s · Python"]
+            AI --> FILE["latest.txt"]
+            US["HC-SR04"] --> SENSOR["Ultrasonic Thread"]
+            IMU["MPU6050"] --> MON["IMU Thread"]
+        end
 
-        CTRL --> PWM --> DRIVER
+        subgraph RT["02 · Real-Time Control"]
+            direction TB
+            INPUT["AI Input Thread"]
+            CTRL["Safety Controller<br/>10 ms Control Tick"]
+            INPUT --> CTRL
+        end
+
+        subgraph OUT["03 · Actuation and Communication"]
+            direction TB
+            PWM["Motor PWM"]
+            DRIVER["L298N Motor Driver"]
+            MOTOR["DC Motors"]
+            DISP["ST7735 TFT + LEDs"]
+            BT["HC-05 Bluetooth"]
+
+            PWM --> DRIVER --> MOTOR
+        end
+
+        FILE --> INPUT
+        SENSOR -->|"QNX Synchronous IPC"| CTRL
+        CTRL --> PWM
         CTRL --> DISP
         CTRL --> BT
+        MON -->|"Monitoring Only"| DISP
     end
 
-    FILE --> CTRL
-    SENSOR -->|MsgSend / MsgReply| CTRL
-    MON --> DISP
-    DRIVER --> MOTOR["DC Motors"]
-
     subgraph NON["Non-SDV Vehicle"]
+        direction TB
         ESP["ESP32 Receiver"]
-        TFT["TFT Display<br/>Sign and Link Status"]
+        TFT["TFT Display<br/>Traffic Sign and Link Status"]
         ESP --> TFT
     end
 
-    BT -->|V2V · CRC-16 · 9600 baud| ESP
+    BT -->|"Wireless V2V · CRC-16 · 9600 baud"| ESP
 
-    classDef perception fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-    classDef control fill:#ccfbf1,stroke:#0d9488,color:#134e4a
-    classDef receiver fill:#f3e8ff,stroke:#9333ea,color:#581c87
-    classDef actuator fill:#f1f5f9,stroke:#64748b,color:#334155
+    classDef perception fill:#dbeafe,stroke:#2563eb,color:#1e3a8a,stroke-width:1.5px
+    classDef control fill:#ccfbf1,stroke:#0d9488,color:#134e4a,stroke-width:2px
+    classDef actuator fill:#ffedd5,stroke:#ea580c,color:#7c2d12,stroke-width:1.5px
+    classDef communication fill:#f3e8ff,stroke:#9333ea,color:#581c87,stroke-width:1.5px
 
     class CAM,AI,FILE,US,SENSOR,IMU,MON perception
-    class CTRL,PWM,DRIVER,DISP,BT control
-    class ESP,TFT receiver
-    class MOTOR actuator
+    class INPUT,CTRL control
+    class PWM,DRIVER,MOTOR,DISP actuator
+    class BT,ESP,TFT communication
 ```
 
-The architecture separates perception, real-time safety
-control, actuation and wireless V2V communication.
-QNX 8.0 manages deterministic control using synchronous
-IPC, priority-based scheduling and timer-driven execution.
+The architecture separates perception, real-time safety control, actuation and wireless V2V communication.
 
+- **Perception:** Camera-based traffic sign recognition, ultrasonic obstacle detection and IMU monitoring.
+- **Real-time control:** QNX synchronous IPC, priority-based scheduling and timer-driven execution.
+- **Actuation:** Motor PWM control, local TFT display and status LEDs.
+- **V2V communication:** Wireless transmission of vehicle status and detected traffic signs to the non-SDV vehicle.
 
 ## How it uses QNX 8.0
 
@@ -92,93 +103,167 @@ IPC, priority-based scheduling and timer-driven execution.
 | Camera Library (`libcamapi`) with pulse-based frame events | `qnx-traffic-sign-model/qnx_camera_helper.py` |
 | Fault signal handlers that force the motor off | `qnx-code/src/main.c`, `gpio.c` |
 
-Thread priorities: ultrasonic 31, motor 30, control 25, AI input 18, IMU 15, Bluetooth 10, display 8.
+### Real-time thread priorities
+
+| Thread | Scheduling policy | Priority |
+|---|---|---:|
+| Ultrasonic | `SCHED_FIFO` | 31 |
+| Motor | `SCHED_FIFO` | 30 |
+| Control | `SCHED_FIFO` | 25 |
+| AI Input | `SCHED_FIFO` | 18 |
+| IMU | `SCHED_FIFO` | 15 |
+| Bluetooth | `SCHED_FIFO` | 10 |
+| Display | `SCHED_FIFO` | 8 |
 
 ## V2V link
 
-The SDV sends a status message every 500 ms, plus an event when a sign is detected, over an HC-05 module at 9600 baud. Messages carry a CRC-16. The ESP32 receiver (`Non_Sdv.c`) shows the detected sign and the link state on its TFT.
+The SDV sends a status message every 500 ms, plus an event when a sign is detected, over an HC-05 module at 9600 baud.
+
+Messages carry a CRC-16. The ESP32 receiver (`Non_Sdv.c`) shows the detected sign and the link state on its TFT.
+
+The communication link allows a conventional vehicle without its own traffic sign recognition system to display traffic sign information received from the SDV.
 
 ## Demonstration scenarios
 
-Normal driving, junction, sudden obstacle, lane intrusion and occluded view are staged physically. The controller has no scenario-specific code: it responds through the obstacle and sign rules above.
+- Normal driving
+- Junction
+- Sudden obstacle
+- Lane intrusion
+- Occluded view
+
+These scenarios are staged physically. The controller has no scenario-specific code: it responds through the obstacle and sign rules described above.
 
 ## Hardware
 
-Raspberry Pi 4B, camera, HC-SR04 ultrasonic sensor, L298N motor driver, MPU6050 IMU, ST7735 TFT, status LEDs and an HC-05 module on the SDV; an ESP32 with TFT on the non-SDV vehicle.
+### Software-defined vehicle (SDV)
+
+| Component | Purpose |
+|---|---|
+| Raspberry Pi 4B | QNX 8.0 computing platform |
+| Camera | Traffic sign recognition |
+| HC-SR04 | Ultrasonic obstacle detection |
+| L298N | Motor driver |
+| MPU6050 | IMU monitoring |
+| ST7735 TFT | Local vehicle status display |
+| Status LEDs | Visual status indicators |
+| HC-05 | Bluetooth V2V communication |
+
+### Conventional vehicle (Non-SDV)
+
+| Component | Purpose |
+|---|---|
+| ESP32 | Bluetooth receiver and display controller |
+| TFT display | Received traffic sign and link status |
 
 Pin assignments are in `qnx-code/include/config.h` (SDV) and at the top of `Non_Sdv.c` (ESP32).
 
 ## Build and run
 
-Target: Raspberry Pi 4B, QNX 8.0. Toolchain: QNX SDP 8.0, `qcc` (`gcc_ntoaarch64le`).
+**Target:** Raspberry Pi 4B, QNX 8.0
+
+**Toolchain:** QNX SDP 8.0, `qcc` (`gcc_ntoaarch64le`)
 
 ### 1. Build on the development machine
 
 ```sh
 source ~/qnx800/qnxsdp-env.sh
+
 cd qnx-code
 make
-make check    # host tests
+make check    # Host tests
 cd ..
 ```
 
 ### 2. Copy to the Pi
 
+Replace `<pi-ip>` with the IP address of your Raspberry Pi.
+
 ```sh
 ssh qnxuser@<pi-ip> "mkdir -p /data/home/qnxuser/qnxsdv_v2v /data/home/qnxuser/ml-code"
+
 scp -r qnx-code/* qnxuser@<pi-ip>:/data/home/qnxuser/qnxsdv_v2v/
+
 scp -r qnx-traffic-sign-model/* qnxuser@<pi-ip>:/data/home/qnxuser/ml-code/
 ```
 
-### 3. Start the controller (terminal 1, on the Pi)
+### 3. Start the controller
+
+Terminal 1, on the Raspberry Pi:
 
 ```sh
 cd /data/home/qnxuser/qnxsdv_v2v
+
 export SDV_UART_DEVICE=/dev/ser1
+
 sh sdv_start.sh --file
 ```
 
-Optional: `export SDV_SONAR_DEBUG=1` prints ultrasonic diagnostics four times a second.
+Optional: enable ultrasonic diagnostics, which print four times a second.
 
-### 4. Start sign detection (terminal 2, on the Pi)
+```sh
+export SDV_SONAR_DEBUG=1
+```
 
-Needs Python 3, NumPy, OpenCV and `tflite_runtime`.
+### 4. Start sign detection
+
+Terminal 2, on the Raspberry Pi.
+
+Dependencies: Python 3, NumPy, OpenCV and `tflite_runtime`.
 
 ```sh
 cd /data/home/qnxuser/ml-code
+
 python3 main.py
 ```
 
-The default camera is unit 4 (USB). Use `--camera-unit 3` for a CSI camera.
+The default camera is unit 4 (USB). For a CSI camera, use:
+
+```sh
+python3 main.py --camera-unit 3
+```
 
 ### 5. Non-SDV receiver
 
-Open `Non_Sdv.c` as an Arduino sketch, install the Adafruit GFX and Adafruit ST7735 libraries, set your HC-05 address in `hc05Address`, and flash an ESP32.
+1. Open `Non_Sdv.c` as an Arduino sketch.
+2. Install the Adafruit GFX and Adafruit ST7735 libraries.
+3. Set your HC-05 Bluetooth address in `hc05Address`.
+4. Select the ESP32 board and flash the sketch.
 
 ## Repository structure
 
 ```text
-qnx-code/                QNX C controller, tests and start scripts
-qnx-traffic-sign-model/  YOLO26s model, detector and QNX camera helper
-Non_Sdv.c                ESP32 receiver for the non-SDV vehicle
+QNX-DriveSense/
+├── qnx-code/                # QNX C controller, tests and start scripts
+├── qnx-traffic-sign-model/  # YOLO26s model, detector and QNX camera helper
+├── Non_Sdv.c                # ESP32 receiver for the non-SDV vehicle
+└── README.md                # Project documentation
 ```
 
 ## Project history
 
 An earlier version of this project (March to May 2026) ran in Python on a Raspberry Pi using `RPi.GPIO`, with a YOLOv8 model, four sign classes and an OLED display.
 
-The current version adds the QNX 8.0 controller in C, a five-class YOLO26s model running on QNX, the fail-safe obstacle logic, the Bluetooth V2V link and the ESP32 receiver.
+The current version adds:
+
+- A QNX 8.0 real-time controller written in C.
+- A five-class YOLO26s traffic sign detection model running on QNX.
+- Fail-safe ultrasonic obstacle detection.
+- Priority-based thread scheduling and synchronous IPC.
+- Bluetooth V2V communication.
+- An ESP32-based non-SDV receiver.
 
 ## Known limitations
 
 - The V2V link is one-way: the SDV sends and the non-SDV vehicle only displays.
-- In the default file mode a NO ENTRY stop is cleared only by restarting the controller.
-- The IMU is shown for monitoring and does not affect driving decisions.
-- This is a bench prototype, not a certified safety system.
+- In the default file mode, a NO ENTRY stop is cleared only by restarting the controller.
+- The IMU is used for monitoring and does not affect driving decisions.
+- Motor speed is represented by PWM duty cycle rather than measured vehicle speed.
+- This is a bench prototype, not a certified automotive safety system.
 
 ## Team
 
-Vuppu Rohith and Akhil Gollapudi.
+- Vuppu Rohith
+- Akhil Gollapudi
 
 ## Credits and license
 
@@ -187,3 +272,7 @@ Vuppu Rohith and Akhil Gollapudi.
 - Adafruit GFX and ST7735 libraries on the ESP32.
 
 Licensed under AGPL-3.0. See [LICENSE](LICENSE).
+
+---
+
+**QNX DriveSense — Perceive. Decide. Communicate. Protect.**
