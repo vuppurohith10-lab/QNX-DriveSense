@@ -1,249 +1,144 @@
 # QNX DriveSense – Intelligent Vehicle Safety
 
-### Perceive. Decide. Communicate. Protect.
+**Perceive. Decide. Communicate. Protect.**
 
-**QNX Global Hackathon Project | QNX Neutrino RTOS 8.0**
+QNX DriveSense is a prototype software-defined vehicle (SDV) on QNX 8.0 and Raspberry Pi 4B. It reads traffic signs with a camera, stops for obstacles, and broadcasts its status over Bluetooth so a conventional (non-SDV) vehicle can show the sign it cannot detect itself.
 
-QNX DriveSense is an intelligent vehicle-safety prototype built around QNX Neutrino RTOS 8.0. It brings together AI-based traffic-sign recognition, environmental sensing, real-time vehicle decision-making, and Vehicle-to-Vehicle (V2V) communication.
+Category: Automotive & Mobility
 
-The project explores how a Software-Defined Vehicle (SDV) can interpret road information, respond to potential hazards, and share important driving information with nearby non-SDV vehicles.
+## What it does
 
-Rather than treating traffic-sign recognition as an isolated AI task, DriveSense connects perception with vehicle response and communication through an embedded system running on a physical Raspberry Pi platform.
-
----
-
-## Project Overview
-
-Road safety depends on more than recognising objects or signs. A vehicle must interpret the available information, respond appropriately, and communicate important warnings when necessary.
-
-QNX DriveSense demonstrates this approach through two integrated capabilities:
-
-1. **AI-Based Traffic-Sign Recognition:** Identifies road signs using a camera and a trained machine-learning model, providing recognition results to the vehicle decision-making workflow.
-2. **Cooperative Vehicle Communication:** Demonstrates information exchange between an SDV and a non-SDV vehicle, helping communicate important road conditions and driving restrictions.
-
-The prototype is developed using QNX Neutrino RTOS 8.0 and demonstrated on Raspberry Pi 4B hardware.
-
-## Key Features
-
-### 1. AI-Based Traffic-Sign Recognition
-
-The system recognises five traffic-sign categories:
-
-| Traffic Sign | Demonstrated Vehicle Response |
+| Input | Vehicle response (motor PWM duty; normal drive is 50%) |
 |---|---|
-| Speed Limit 30 | Applies a configured speed restriction. |
-| Speed Bump | Reduces speed for the demonstration scenario and subsequently restores it. |
-| Pedestrian Crossing | Combines the recognised sign with ultrasonic sensor input to determine the configured response. |
-| STOP | Triggers the stopping response. |
-| NO ENTRY | Triggers the stopping response. |
+| Obstacle at 10 cm or closer | Stop |
+| Obstacle from 10 to 25 cm | Slow to 30% |
+| No valid ultrasonic reading | Stop (fail-safe) |
+| Speed Limit sign | Cap at 30% for 15 s |
+| Speed Bump sign | Ramp down to 20% over 7 s, then restore |
+| Pedestrian Crossing sign | Cap at 35% for 15 s; obstacle rules still apply |
+| STOP sign | Stop for 3 s |
+| NO ENTRY sign | Stop and stay stopped (latched) |
 
-The recognition model is developed using a traffic-sign dataset and integrated into the embedded prototype.
+The prototype has no wheel-speed sensor, so speeds are duty cycles, not km/h.
 
-### 2. Sensor-Based Environmental Awareness
-
-An ultrasonic sensor provides distance information about nearby obstacles.
-
-The sensor input is considered alongside the traffic-sign recognition result in the pedestrian-crossing demonstration. This illustrates how visual information and physical sensor data can contribute to a vehicle's decision-making process.
-
-### 3. SDV–Non-SDV Communication
-
-DriveSense demonstrates cooperative communication between the SDV and a non-SDV setup using HC-05 Bluetooth modules.
-
-Relevant information, including recognised road signs and speed restrictions, can be shared with the receiving setup. An ESP32-based TFT display presents the received information to the user.
-
-### 4. Cooperative Driving Scenarios
-
-The prototype demonstrates multiple driving situations:
-
-- Normal SDV–Non-SDV driving
-- Junction interaction
-- Sudden obstacle scenario
-- Obstacle detection
-- Lane intrusion
-- Occluded driving scenario
-
-These demonstrations explore how vehicles can exchange information and respond to different road situations.
-
----
-
-## System Architecture
-
-The overall workflow is organised around perception, decision-making, and communication.
+## Architecture
 
 ```text
-             CAMERA INPUT
-                  |
-                  v
-       TRAFFIC-SIGN RECOGNITION
-                  |
-                  v
-       RECOGNITION RESULT
-                  |
-                  v
-       QNX VEHICLE APPLICATION
-                  |
-         +--------+--------+
-         |                 |
-         v                 v
-   SENSOR INPUT       DECISION LOGIC
-   (Ultrasonic)             |
-         |                 |
-         +--------+--------+
-                  |
-                  v
-          VEHICLE RESPONSE
-                  |
-                  v
-        HC-05 BLUETOOTH LINK
-                  |
-                  v
-          NON-SDV RECEIVER
-                  |
-                  v
-          ESP32 TFT DISPLAY
+ Camera -> YOLO26s (Python, on QNX) -> latest.txt --+
+                                                    |
+ HC-SR04 -> sensor thread --MsgSend--> control thread -> motor PWM -> L298N
+                                                    |
+                       +----------------------------+
+                       |                            |
+                 ST7735 TFT, LEDs          HC-05 -> ESP32 + TFT (non-SDV)
 ```
 
-*The diagram represents the high-level prototype workflow.*
+## How it uses QNX 8.0
 
-## Hardware Components
-
-| Component | Purpose |
+| QNX feature | Where |
 |---|---|
-| Raspberry Pi 4B | Hardware platform running the QNX application. |
-| Camera | Captures road-sign images for recognition. |
-| Ultrasonic sensor | Provides obstacle-distance information. |
-| HC-05 Bluetooth modules | Support SDV–Non-SDV communication. |
-| ESP32 | Receives and processes information for the display interface. |
-| TFT display | Presents received traffic-sign and communication information. |
-| Motor-control hardware | Demonstrates configured vehicle movement and stopping responses. |
+| Synchronous message passing (`MsgSend`, `MsgReceive`, `MsgReply`): the sensor thread waits until control has applied each range sample | `qnx-code/src/control_ipc.c` |
+| Timer pulses driving a 10 ms control tick, and `TimerTimeout` bounding each send | `qnx-code/src/control_ipc.c` |
+| Seven `SCHED_FIFO` threads with explicit priorities | `qnx-code/src/main.c`, `rt_thread.c`, `include/config.h` |
+| Priority-inheritance mutex and monotonic-clock condition variable | `qnx-code/src/shared.c` |
+| Memory-mapped GPIO (`mmap_device_memory`) and software PWM | `qnx-code/src/gpio.c`, `pwm.c` |
+| I2C and SPI drivers accessed with device control requests | `qnx-code/src/mpu6050.c`, `spi.c` |
+| System logger (`slog2`) | `qnx-code/src/sdv_log.c` |
+| Camera Library (`libcamapi`) with pulse-based frame events | `qnx-traffic-sign-model/qnx_camera_helper.py` |
+| Fault signal handlers that force the motor off | `qnx-code/src/main.c`, `gpio.c` |
 
-## Software and Development Environment
+Thread priorities: ultrasonic 31, motor 30, control 25, AI input 18, IMU 15, Bluetooth 10, display 8.
 
-| Technology | Role |
-|---|---|
-| QNX Neutrino RTOS 8.0 | Operating system used for the vehicle application. |
-| QNX Software Development Platform (SDP) 8.0 | QNX application development and build environment. |
-| QNX Momentics IDE 8.0 | Application development, configuration, and debugging environment. |
-| C | Embedded application development and vehicle decision-making logic. |
-| Machine Learning / Computer Vision | Traffic-sign recognition. |
-| ESP32 Arduino framework | Bluetooth reception and TFT display interface. |
-| Git and GitHub | Source-code management and project collaboration. |
+## V2V link
 
----
+The SDV sends a status message every 500 ms, plus an event when a sign is detected, over an HC-05 module at 9600 baud. Messages carry a CRC-16. The ESP32 receiver (`Non_Sdv.c`) shows the detected sign and the link state on its TFT.
 
-## Repository Structure
+## Demonstration scenarios
 
-```text
-QNX-DriveSense/
-│
-├── qnx-code/
-│   └── QNX application and related source files
-│
-├── qnx-traffic-sign-model/
-│   └── Traffic-sign recognition model and related files
-│
-├── Non_Sdv.c
-│   └── ESP32-based non-SDV Bluetooth receiver
-│       and TFT display implementation
-│
-└── README.md
+Normal driving, junction, sudden obstacle, lane intrusion and occluded view are staged physically. The controller has no scenario-specific code: it responds through the obstacle and sign rules above.
+
+## Hardware
+
+Raspberry Pi 4B, camera, HC-SR04 ultrasonic sensor, L298N motor driver, MPU6050 IMU, ST7735 TFT, status LEDs and an HC-05 module on the SDV; an ESP32 with TFT on the non-SDV vehicle.
+
+Pin assignments are in `qnx-code/include/config.h` (SDV) and at the top of `Non_Sdv.c` (ESP32).
+
+## Build and run
+
+Target: Raspberry Pi 4B, QNX 8.0. Toolchain: QNX SDP 8.0, `qcc` (`gcc_ntoaarch64le`).
+
+### 1. Build on the development machine
+
+```sh
+source ~/qnx800/qnxsdp-env.sh
+cd qnx-code
+make
+make check    # host tests
+cd ..
 ```
 
-The repository is organised into the QNX application, traffic-sign model, and non-SDV display implementation.
+### 2. Copy to the Pi
 
-## Build and Run
-Running the QNX Application
-Open a terminal on the QNX Raspberry Pi 4B target and execute the following commands:
+```sh
+ssh qnxuser@<pi-ip> "mkdir -p /data/home/qnxuser/qnxsdv_v2v /data/home/qnxuser/ml-code"
+scp -r qnx-code/* qnxuser@<pi-ip>:/data/home/qnxuser/qnxsdv_v2v/
+scp -r qnx-traffic-sign-model/* qnxuser@<pi-ip>:/data/home/qnxuser/ml-code/
+```
 
+### 3. Start the controller (terminal 1, on the Pi)
+
+```sh
 cd /data/home/qnxuser/qnxsdv_v2v
-
 export SDV_UART_DEVICE=/dev/ser1
-export SDV_SONAR_DEBUG=1
-
 sh sdv_start.sh --file
-Command Description:
+```
 
-cd /data/home/qnxuser/qnxsdv_v2v – Navigates to the QNX application directory.
+Optional: `export SDV_SONAR_DEBUG=1` prints ultrasonic diagnostics four times a second.
 
-export SDV_UART_DEVICE=/dev/ser1 – Configures the UART communication device.
+### 4. Start sign detection (terminal 2, on the Pi)
 
-export SDV_SONAR_DEBUG=1 – Enables ultrasonic sensor debug mode.
+Needs Python 3, NumPy, OpenCV and `tflite_runtime`.
 
-sh sdv_start.sh --file – Launches the SDV application using the startup script with the file-mode argument.
-
-Running the Traffic-Sign Recognition Model
-From the repository root, navigate to the machine learning code directory and execute the Python application:
-
-cd ml-code
-
-
+```sh
+cd /data/home/qnxuser/ml-code
 python3 main.py
+```
 
+The default camera is unit 4 (USB). Use `--camera-unit 3` for a CSI camera.
 
-Ensure that Python 3, the required dependencies, model files, and camera configuration are available before running the application.
+### 5. Non-SDV receiver
 
+Open `Non_Sdv.c` as an Arduino sketch, install the Adafruit GFX and Adafruit ST7735 libraries, set your HC-05 address in `hc05Address`, and flash an ESP32.
 
-### Target Platform
+## Repository structure
 
-- **Operating System:** QNX Neutrino RTOS 8.0
-- **Target Hardware:** Raspberry Pi 4B
-- **Development Environment:** QNX Momentics IDE 8.0
-- **Build Platform:** QNX SDP 8.0
+```text
+qnx-code/                QNX C controller, tests and start scripts
+qnx-traffic-sign-model/  YOLO26s model, detector and QNX camera helper
+Non_Sdv.c                ESP32 receiver for the non-SDV vehicle
+```
 
-### General Build and Deployment Workflow
+## Project history
 
-1. Install and configure QNX SDP 8.0.
-2. Open the QNX application project in QNX Momentics IDE.
-3. Configure the appropriate target build settings and toolchain.
-4. Build the application and check the build output.
-5. Connect the development laptop to the Raspberry Pi target through Ethernet.
-6. Establish the target connection and deploy the generated application.
-7. Initialise the connected camera, sensor, motor-control, and communication interfaces.
-8. Execute the application on the QNX target.
-9. Verify traffic-sign recognition, vehicle responses, and SDV–Non-SDV communication.
+An earlier version of this project (March to May 2026) ran in Python on a Raspberry Pi using `RPi.GPIO`, with a YOLOv8 model, four sign classes and an OLED display.
 
-**Note:** Refer to the source files and project configuration for the exact build commands, deployment settings, and hardware configuration.
+The current version adds the QNX 8.0 controller in C, a five-class YOLO26s model running on QNX, the fail-safe obstacle logic, the Bluetooth V2V link and the ESP32 receiver.
 
----
+## Known limitations
 
-## Demonstration
+- The V2V link is one-way: the SDV sends and the non-SDV vehicle only displays.
+- In the default file mode a NO ENTRY stop is cleared only by restarting the controller.
+- The IMU is shown for monitoring and does not affect driving decisions.
+- This is a bench prototype, not a certified safety system.
 
-The project demonstration covers:
+## Team
 
-- QNX 8.0 execution on Raspberry Pi 4B.
-- Camera-based recognition of five traffic-sign categories.
-- Vehicle responses based on recognised signs.
-- Ultrasonic sensor-based obstacle input.
-- Bluetooth-based SDV–Non-SDV information exchange.
-- Live traffic-sign information on the ESP32 TFT display.
-- Cooperative driving scenarios.
+Vuppu Rohith and Akhil Gollapudi.
 
-The prototype is intended for controlled demonstrations and is not a production-certified autonomous driving system.
+## Credits and license
 
-## Future Scope
+- [Ultralytics YOLO](https://www.ultralytics.com/license) for the detection model.
+- QNX Camera Library; the camera helper's header notes it was written for a MediaPipe codelab.
+- Adafruit GFX and ST7735 libraries on the ESP32.
 
-QNX DriveSense provides a foundation for further exploration of intelligent and cooperative vehicle systems.
-
-Potential improvements include:
-
-- Expanding traffic-sign recognition to additional road conditions.
-- Improving sensor fusion and environmental awareness.
-- Extending V2V communication and cooperative decision-making.
-- Exploring more advanced real-time vehicle-control strategies.
-- Integrating additional automotive sensors and embedded platforms.
-
-## Project Team
-
-Developed as part of the **QNX Global Hackathon**.
-
-The project brings together embedded systems, real-time operating systems, machine learning, hardware integration, and cooperative vehicle communication.
-
-## Acknowledgement
-
-We would like to acknowledge QNX for providing the platform and opportunity to explore real-time embedded technologies through the QNX Global Hackathon.
-
----
-
-**QNX DriveSense**
-
-*Perceive. Decide. Communicate. Protect.*
+Licensed under AGPL-3.0. See [LICENSE](LICENSE).
