@@ -152,6 +152,32 @@ QNX-DriveSense/
 The repository is organised into the QNX application, traffic-sign model, and non-SDV display implementation.
 
 ## Build and Run
+Running the QNX Application
+Open a terminal on the QNX Raspberry Pi 4B target and execute the following commands:
+
+cd /data/home/qnxuser/qnxsdv_v2v
+
+export SDV_UART_DEVICE=/dev/ser1
+export SDV_SONAR_DEBUG=1
+
+sh sdv_start.sh --file
+Command Description:
+
+cd /data/home/qnxuser/qnxsdv_v2v – Navigates to the QNX application directory.
+
+export SDV_UART_DEVICE=/dev/ser1 – Configures the UART communication device.
+
+export SDV_SONAR_DEBUG=1 – Enables ultrasonic sensor debug mode.
+
+sh sdv_start.sh --file – Launches the SDV application using the startup script with the file-mode argument.
+
+Running the Traffic-Sign Recognition Model
+From the repository root, navigate to the machine learning code directory and execute the Python application:
+
+cd ml-code
+python3 main.py
+Ensure that Python 3, the required dependencies, model files, and camera configuration are available before running the application.
+
 
 ### Target Platform
 
