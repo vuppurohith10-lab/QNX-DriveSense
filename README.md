@@ -175,6 +175,8 @@ Running the Traffic-Sign Recognition Model
 From the repository root, navigate to the machine learning code directory and execute the Python application:
 
 cd ml-code
+
+
 python3 main.py
 Ensure that Python 3, the required dependencies, model files, and camera configuration are available before running the application.
 
